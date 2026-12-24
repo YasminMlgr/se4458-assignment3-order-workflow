@@ -1,0 +1,1037 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "triggers": {
+    "manual": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {}
+    }
+  },
+  "actions": {
+    "Is_subscription_validation": {
+      "type": "If",
+      "expression": {
+        "and": [
+          {
+            "equals": [
+              "@triggerBody()?[0]?['eventType']",
+              "Microsoft.EventGrid.SubscriptionValidationEvent"
+            ]
+          }
+        ]
+      },
+      "actions": {
+        "Answer_validation": {
+          "type": "Response",
+          "kind": "Http",
+          "inputs": {
+            "statusCode": 200,
+            "body": {
+              "validationResponse": "@triggerBody()?[0]?['data']?['validationCode']"
+            }
+          },
+          "runAfter": {}
+        },
+        "End_validation": {
+          "type": "Terminate",
+          "inputs": {
+            "runStatus": "Succeeded"
+          },
+          "runAfter": {
+            "Answer_validation": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "Accept_event": {
+            "type": "Response",
+            "kind": "Http",
+            "inputs": {
+              "statusCode": 202
+            },
+            "runAfter": {}
+          }
+        }
+      },
+      "runAfter": {}
+    },
+    "Initialize_checked_items": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "checkedItems",
+            "type": "array",
+            "value": []
+          }
+        ]
+      },
+      "runAfter": {
+        "Is_subscription_validation": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Order_file": {
+      "type": "Compose",
+      "inputs": "@last(split(triggerBody()?[0]?['subject'], '/blobs/'))",
+      "runAfter": {
+        "Initialize_checked_items": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Validate_order": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/validateOrder"
+        },
+        "body": {
+          "container": "incoming",
+          "name": "@outputs('Order_file')"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT5S",
+          "maximumInterval": "PT1M"
+        }
+      },
+      "runAfter": {
+        "Order_file": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Is_order_valid": {
+      "type": "If",
+      "expression": {
+        "and": [
+          {
+            "equals": [
+              "@body('Validate_order')?['valid']",
+              true
+            ]
+          }
+        ]
+      },
+      "actions": {
+        "Order_is_valid": {
+          "type": "Compose",
+          "inputs": "valid",
+          "runAfter": {}
+        }
+      },
+      "runAfter": {
+        "Validate_order": [
+          "Succeeded"
+        ]
+      },
+      "else": {
+        "actions": {
+          "Reject_invalid": {
+            "type": "Function",
+            "inputs": {
+              "function": {
+                "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+              },
+              "body": {
+                "orderId": "@body('Validate_order')?['order']?['orderId']",
+                "customerId": "@body('Validate_order')?['order']?['customerId']",
+                "status": "REJECTED",
+                "reason": "INVALID_ORDER",
+                "runId": "@workflow()?['run']?['name']",
+                "invalid": true,
+                "details": "@body('Validate_order')?['errors']"
+              },
+              "retryPolicy": {
+                "type": "exponential",
+                "count": 4,
+                "interval": "PT5S",
+                "maximumInterval": "PT1M"
+              }
+            },
+            "runAfter": {}
+          },
+          "Notify_invalid": {
+            "type": "Function",
+            "inputs": {
+              "function": {
+                "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+              },
+              "body": {
+                "recordId": "@body('Reject_invalid')?['recordId']",
+                "customerId": "@body('Validate_order')?['order']?['customerId']",
+                "status": "REJECTED",
+                "reason": "@body('Reject_invalid')?['reason']",
+                "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+              },
+              "retryPolicy": {
+                "type": "fixed",
+                "count": 2,
+                "interval": "PT5S"
+              }
+            },
+            "runAfter": {
+              "Reject_invalid": [
+                "Succeeded"
+              ]
+            }
+          },
+          "Mark_notification_failed_invalid": {
+            "type": "Function",
+            "inputs": {
+              "function": {
+                "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+              },
+              "body": {
+                "recordId": "@body('Reject_invalid')?['recordId']",
+                "markFailed": true
+              },
+              "retryPolicy": {
+                "type": "exponential",
+                "count": 4,
+                "interval": "PT5S",
+                "maximumInterval": "PT1M"
+              }
+            },
+            "runAfter": {
+              "Notify_invalid": [
+                "Failed",
+                "TimedOut"
+              ]
+            }
+          },
+          "End_rejected_invalid": {
+            "type": "Terminate",
+            "inputs": {
+              "runStatus": "Succeeded"
+            },
+            "runAfter": {
+              "Notify_invalid": [
+                "Succeeded",
+                "Failed",
+                "TimedOut"
+              ],
+              "Mark_notification_failed_invalid": [
+                "Succeeded",
+                "Skipped"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Register_order": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/registerOrder"
+        },
+        "body": {
+          "order": "@body('Validate_order')?['order']",
+          "runId": "@workflow()?['run']?['name']"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT5S",
+          "maximumInterval": "PT1M"
+        }
+      },
+      "runAfter": {
+        "Is_order_valid": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Is_new_order": {
+      "type": "If",
+      "expression": {
+        "and": [
+          {
+            "equals": [
+              "@equals(body('Register_order')?['duplicate'], false)",
+              true
+            ]
+          }
+        ]
+      },
+      "actions": {
+        "Order_is_new": {
+          "type": "Compose",
+          "inputs": "new",
+          "runAfter": {}
+        }
+      },
+      "runAfter": {
+        "Register_order": [
+          "Succeeded"
+        ]
+      },
+      "else": {
+        "actions": {
+          "Duplicate_ignored": {
+            "type": "Compose",
+            "inputs": "Duplicate submission: nothing charged, nothing deducted",
+            "runAfter": {}
+          },
+          "End_duplicate": {
+            "type": "Terminate",
+            "inputs": {
+              "runStatus": "Succeeded"
+            },
+            "runAfter": {
+              "Duplicate_ignored": [
+                "Succeeded"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Process_order": {
+      "type": "Scope",
+      "actions": {
+        "Check_customer": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/checkCustomer"
+            },
+            "body": {
+              "customerId": "@body('Validate_order')?['order']?['customerId']"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {}
+        },
+        "Check_each_item": {
+          "type": "Foreach",
+          "foreach": "@body('Validate_order')?['order']?['items']",
+          "runAfter": {},
+          "runtimeConfiguration": {
+            "concurrency": {
+              "repetitions": 5
+            }
+          },
+          "actions": {
+            "Check_product": {
+              "type": "Function",
+              "inputs": {
+                "function": {
+                  "id": "__FUNCTION_APP_ID__/functions/checkProduct"
+                },
+                "body": {
+                  "productId": "@items('Check_each_item')?['productId']",
+                  "quantity": "@items('Check_each_item')?['quantity']"
+                },
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 4,
+                  "interval": "PT5S",
+                  "maximumInterval": "PT1M"
+                }
+              },
+              "runAfter": {}
+            },
+            "Collect_result": {
+              "type": "AppendToArrayVariable",
+              "inputs": {
+                "name": "checkedItems",
+                "value": "@body('Check_product')"
+              },
+              "runAfter": {
+                "Check_product": [
+                  "Succeeded"
+                ]
+              }
+            }
+          }
+        },
+        "Is_customer_eligible": {
+          "type": "If",
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@body('Check_customer')?['eligible']",
+                  true
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Customer_ok": {
+              "type": "Compose",
+              "inputs": "eligible",
+              "runAfter": {}
+            }
+          },
+          "runAfter": {
+            "Check_customer": [
+              "Succeeded"
+            ],
+            "Check_each_item": [
+              "Succeeded"
+            ]
+          },
+          "else": {
+            "actions": {
+              "Reject_customer": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+                  },
+                  "body": {
+                    "orderId": "@body('Validate_order')?['order']?['orderId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "@body('Check_customer')?['reason']",
+                    "runId": "@workflow()?['run']?['name']",
+                    "invalid": false
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Notify_customer": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_customer')?['recordId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "@body('Reject_customer')?['reason']",
+                    "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+                  },
+                  "retryPolicy": {
+                    "type": "fixed",
+                    "count": 2,
+                    "interval": "PT5S"
+                  }
+                },
+                "runAfter": {
+                  "Reject_customer": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Mark_notification_failed_customer": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_customer')?['recordId']",
+                    "markFailed": true
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {
+                  "Notify_customer": [
+                    "Failed",
+                    "TimedOut"
+                  ]
+                }
+              },
+              "End_rejected_customer": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Succeeded"
+                },
+                "runAfter": {
+                  "Notify_customer": [
+                    "Succeeded",
+                    "Failed",
+                    "TimedOut"
+                  ],
+                  "Mark_notification_failed_customer": [
+                    "Succeeded",
+                    "Skipped"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "Find_unavailable_items": {
+          "type": "Query",
+          "inputs": {
+            "from": "@variables('checkedItems')",
+            "where": "@equals(item()?['available'], false)"
+          },
+          "runAfter": {
+            "Is_customer_eligible": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Is_stock_available": {
+          "type": "If",
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@equals(length(body('Find_unavailable_items')), 0)",
+                  true
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Stock_ok": {
+              "type": "Compose",
+              "inputs": "available",
+              "runAfter": {}
+            }
+          },
+          "runAfter": {
+            "Find_unavailable_items": [
+              "Succeeded"
+            ]
+          },
+          "else": {
+            "actions": {
+              "Reject_stock": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+                  },
+                  "body": {
+                    "orderId": "@body('Validate_order')?['order']?['orderId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "INSUFFICIENT_STOCK",
+                    "runId": "@workflow()?['run']?['name']",
+                    "invalid": false
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Notify_stock": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_stock')?['recordId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "@body('Reject_stock')?['reason']",
+                    "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+                  },
+                  "retryPolicy": {
+                    "type": "fixed",
+                    "count": 2,
+                    "interval": "PT5S"
+                  }
+                },
+                "runAfter": {
+                  "Reject_stock": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Mark_notification_failed_stock": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_stock')?['recordId']",
+                    "markFailed": true
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {
+                  "Notify_stock": [
+                    "Failed",
+                    "TimedOut"
+                  ]
+                }
+              },
+              "End_rejected_stock": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Succeeded"
+                },
+                "runAfter": {
+                  "Notify_stock": [
+                    "Succeeded",
+                    "Failed",
+                    "TimedOut"
+                  ],
+                  "Mark_notification_failed_stock": [
+                    "Succeeded",
+                    "Skipped"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "Calculate_total": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/calculateTotal"
+            },
+            "body": {
+              "items": "@variables('checkedItems')",
+              "deliveryType": "@body('Validate_order')?['order']?['deliveryType']"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {
+            "Is_stock_available": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Reserve_inventory": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/reserveInventory"
+            },
+            "body": {
+              "orderId": "@body('Validate_order')?['order']?['orderId']",
+              "pricing": "@body('Calculate_total')"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {
+            "Calculate_total": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Is_reserved": {
+          "type": "If",
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@body('Reserve_inventory')?['reserved']",
+                  true
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Stock_reserved": {
+              "type": "Compose",
+              "inputs": "reserved",
+              "runAfter": {}
+            }
+          },
+          "runAfter": {
+            "Reserve_inventory": [
+              "Succeeded"
+            ]
+          },
+          "else": {
+            "actions": {
+              "Reject_sold_out": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+                  },
+                  "body": {
+                    "orderId": "@body('Validate_order')?['order']?['orderId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "INSUFFICIENT_STOCK",
+                    "runId": "@workflow()?['run']?['name']",
+                    "invalid": false
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {}
+              },
+              "Notify_sold_out": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_sold_out')?['recordId']",
+                    "customerId": "@body('Validate_order')?['order']?['customerId']",
+                    "status": "REJECTED",
+                    "reason": "@body('Reject_sold_out')?['reason']",
+                    "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+                  },
+                  "retryPolicy": {
+                    "type": "fixed",
+                    "count": 2,
+                    "interval": "PT5S"
+                  }
+                },
+                "runAfter": {
+                  "Reject_sold_out": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Mark_notification_failed_sold_out": {
+                "type": "Function",
+                "inputs": {
+                  "function": {
+                    "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                  },
+                  "body": {
+                    "recordId": "@body('Reject_sold_out')?['recordId']",
+                    "markFailed": true
+                  },
+                  "retryPolicy": {
+                    "type": "exponential",
+                    "count": 4,
+                    "interval": "PT5S",
+                    "maximumInterval": "PT1M"
+                  }
+                },
+                "runAfter": {
+                  "Notify_sold_out": [
+                    "Failed",
+                    "TimedOut"
+                  ]
+                }
+              },
+              "End_rejected_sold_out": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Succeeded"
+                },
+                "runAfter": {
+                  "Notify_sold_out": [
+                    "Succeeded",
+                    "Failed",
+                    "TimedOut"
+                  ],
+                  "Mark_notification_failed_sold_out": [
+                    "Succeeded",
+                    "Skipped"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "Process_payment": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/processPayment"
+            },
+            "body": {
+              "orderId": "@body('Validate_order')?['order']?['orderId']",
+              "amountCents": "@body('Calculate_total')?['totalCents']",
+              "paymentMethod": "@body('Validate_order')?['order']?['paymentMethod']",
+              "simulate": "@body('Validate_order')?['order']?['simulatePayment']"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 3,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {
+            "Is_reserved": [
+              "Succeeded"
+            ]
+          }
+        },
+        "Handle_payment_failure": {
+          "type": "Scope",
+          "actions": {
+            "Compensate_payment": {
+              "type": "Function",
+              "inputs": {
+                "function": {
+                  "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+                },
+                "body": {
+                  "orderId": "@body('Validate_order')?['order']?['orderId']",
+                  "customerId": "@body('Validate_order')?['order']?['customerId']",
+                  "status": "@if(endsWith(coalesce(body('Process_payment')?['error'],''),'PaymentError'),'REJECTED','FAILED')",
+                  "reason": "@coalesce(body('Process_payment')?['error'],'TECHNICAL_ERROR')",
+                  "runId": "@workflow()?['run']?['name']",
+                  "invalid": false
+                },
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 4,
+                  "interval": "PT5S",
+                  "maximumInterval": "PT1M"
+                }
+              },
+              "runAfter": {}
+            },
+            "Notify_payment_failed": {
+              "type": "Function",
+              "inputs": {
+                "function": {
+                  "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                },
+                "body": {
+                  "recordId": "@body('Validate_order')?['order']?['orderId']",
+                  "customerId": "@body('Validate_order')?['order']?['customerId']",
+                  "status": "REJECTED",
+                  "reason": "@coalesce(body('Process_payment')?['error'],'TECHNICAL_ERROR')",
+                  "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+                },
+                "retryPolicy": {
+                  "type": "fixed",
+                  "count": 2,
+                  "interval": "PT5S"
+                }
+              },
+              "runAfter": {
+                "Compensate_payment": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "Mark_notification_failed_payment_failed": {
+              "type": "Function",
+              "inputs": {
+                "function": {
+                  "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+                },
+                "body": {
+                  "recordId": "@body('Validate_order')?['order']?['orderId']",
+                  "markFailed": true
+                },
+                "retryPolicy": {
+                  "type": "exponential",
+                  "count": 4,
+                  "interval": "PT5S",
+                  "maximumInterval": "PT1M"
+                }
+              },
+              "runAfter": {
+                "Notify_payment_failed": [
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            },
+            "End_payment_failed": {
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "PaymentFailed",
+                  "message": "Stock released and order closed"
+                }
+              },
+              "runAfter": {
+                "Notify_payment_failed": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ],
+                "Mark_notification_failed_payment_failed": [
+                  "Succeeded",
+                  "Skipped"
+                ]
+              }
+            }
+          },
+          "runAfter": {
+            "Process_payment": [
+              "Failed",
+              "TimedOut"
+            ]
+          }
+        },
+        "Confirm_order": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/confirmOrder"
+            },
+            "body": {
+              "orderId": "@body('Validate_order')?['order']?['orderId']",
+              "transactionId": "@body('Process_payment')?['transactionId']"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {
+            "Process_payment": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "runAfter": {
+        "Is_new_order": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Catch_technical_error": {
+      "type": "Scope",
+      "actions": {
+        "Close_as_failed": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "__FUNCTION_APP_ID__/functions/closeOrder"
+            },
+            "body": {
+              "orderId": "@body('Validate_order')?['order']?['orderId']",
+              "customerId": "@body('Validate_order')?['order']?['customerId']",
+              "status": "FAILED",
+              "reason": "TECHNICAL_ERROR",
+              "runId": "@workflow()?['run']?['name']",
+              "invalid": false
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          },
+          "runAfter": {}
+        },
+        "End_technical_failure": {
+          "type": "Terminate",
+          "inputs": {
+            "runStatus": "Failed",
+            "runError": {
+              "code": "TechnicalFailure",
+              "message": "Unexpected error; stock released and payment refunded"
+            }
+          },
+          "runAfter": {
+            "Close_as_failed": [
+              "Succeeded",
+              "Failed"
+            ]
+          }
+        }
+      },
+      "runAfter": {
+        "Process_order": [
+          "Failed",
+          "TimedOut"
+        ]
+      }
+    },
+    "Notify_confirmed": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+        },
+        "body": {
+          "recordId": "@body('Validate_order')?['order']?['orderId']",
+          "customerId": "@body('Validate_order')?['order']?['customerId']",
+          "status": "CONFIRMED",
+          "reason": "",
+          "simulate": "@body('Validate_order')?['order']?['simulateNotification']"
+        },
+        "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "runAfter": {
+        "Process_order": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Mark_notification_failed_confirmed": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/sendNotification"
+        },
+        "body": {
+          "recordId": "@body('Validate_order')?['order']?['orderId']",
+          "markFailed": true
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT5S",
+          "maximumInterval": "PT1M"
+        }
+      },
+      "runAfter": {
+        "Notify_confirmed": [
+          "Failed",
+          "TimedOut"
+        ]
+      }
+    }
+  },
+  "outputs": {}
+}

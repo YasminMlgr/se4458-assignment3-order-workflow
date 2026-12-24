@@ -1,0 +1,13 @@
+{
+  "orderId": "ORD-2012",
+  "customerId": "CUST-101",
+  "items": [
+    {
+      "productId": "P300",
+      "quantity": 1
+    }
+  ],
+  "paymentMethod": "CREDIT_CARD",
+  "deliveryType": "STANDARD",
+  "simulateNotification": "FAIL"
+}

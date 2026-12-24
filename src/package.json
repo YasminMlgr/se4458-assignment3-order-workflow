@@ -1,0 +1,11 @@
+{
+  "name": "order-workflow-functions",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "functions/index.mjs",
+  "dependencies": {
+    "@azure/cosmos": "^4.10.4",
+    "@azure/functions": "^4.17.1",
+    "@azure/storage-blob": "^12.34.0"
+  }
+}

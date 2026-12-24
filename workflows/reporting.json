@@ -1,0 +1,107 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "triggers": {
+    "Schedule": {
+      "type": "Recurrence",
+      "recurrence": {
+        "frequency": "Minute",
+        "interval": 5
+      }
+    }
+  },
+  "actions": {
+    "Aggregate_orders": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/aggregateOrders"
+        },
+        "body": {
+          "scheduledTime": "@trigger()?['scheduledTime']"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT5S",
+          "maximumInterval": "PT1M"
+        }
+      },
+      "runAfter": {}
+    },
+    "Has_orders": {
+      "type": "If",
+      "expression": {
+        "and": [
+          {
+            "equals": [
+              "@greater(body('Aggregate_orders')?['totalProcessedOrders'], 0)",
+              true
+            ]
+          }
+        ]
+      },
+      "actions": {
+        "Orders_found": {
+          "type": "Compose",
+          "inputs": "orders found",
+          "runAfter": {}
+        }
+      },
+      "runAfter": {
+        "Aggregate_orders": [
+          "Succeeded"
+        ]
+      },
+      "else": {
+        "actions": {
+          "No_orders_in_period": {
+            "type": "Compose",
+            "inputs": "an empty report is still written",
+            "runAfter": {}
+          }
+        }
+      }
+    },
+    "Save_report": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "__FUNCTION_APP_ID__/functions/saveReport"
+        },
+        "body": {
+          "summary": "@body('Aggregate_orders')"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT5S",
+          "maximumInterval": "PT1M"
+        }
+      },
+      "runAfter": {
+        "Has_orders": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Report_failed": {
+      "type": "Terminate",
+      "inputs": {
+        "runStatus": "Failed",
+        "runError": {
+          "code": "ReportFailed",
+          "message": "The report could not be produced"
+        }
+      },
+      "runAfter": {
+        "Save_report": [
+          "Failed",
+          "Skipped",
+          "TimedOut"
+        ]
+      }
+    }
+  },
+  "outputs": {}
+}

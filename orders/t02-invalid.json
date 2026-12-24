@@ -1,0 +1,11 @@
+{
+  "orderId": "ORD-2002",
+  "items": [
+    {
+      "productId": "P100",
+      "quantity": -3
+    }
+  ],
+  "paymentMethod": "CASH",
+  "deliveryType": "EXPRESS"
+}

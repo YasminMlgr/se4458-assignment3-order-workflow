@@ -1,0 +1,51 @@
+{
+  "customers": [
+    {
+      "customerId": "CUST-101",
+      "name": "Ayse Yilmaz",
+      "eligibilityStatus": "ELIGIBLE"
+    },
+    {
+      "customerId": "CUST-102",
+      "name": "Mehmet Demir",
+      "eligibilityStatus": "ELIGIBLE"
+    },
+    {
+      "customerId": "CUST-999",
+      "name": "Blocked Customer",
+      "eligibilityStatus": "BLOCKED"
+    }
+  ],
+  "products": [
+    {
+      "productId": "P100",
+      "name": "Wireless Keyboard",
+      "unitPriceCents": 12000,
+      "availableQuantity": 50
+    },
+    {
+      "productId": "P200",
+      "name": "4K Monitor",
+      "unitPriceCents": 30000,
+      "availableQuantity": 30
+    },
+    {
+      "productId": "P300",
+      "name": "USB-C Cable",
+      "unitPriceCents": 4500,
+      "availableQuantity": 100
+    },
+    {
+      "productId": "P400",
+      "name": "Limited Edition Mouse",
+      "unitPriceCents": 8000,
+      "availableQuantity": 1
+    },
+    {
+      "productId": "P500",
+      "name": "Webcam",
+      "unitPriceCents": 6000,
+      "availableQuantity": 2
+    }
+  ]
+}
