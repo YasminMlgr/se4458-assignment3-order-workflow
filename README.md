@@ -3,6 +3,7 @@
 SE 4458 – Software Architecture & Design of Modern Large Scale Systems, Assignment 3
 
 **Team:** _Yasmin Malgir (22070006041)_
+
 **Demo video:** _add the YouTube / Google Drive link_
 
 > Azure is used instead of AWS, as allowed by the course announcement of 13 December 2026. The announcement asks for a cost analysis (section 7).
