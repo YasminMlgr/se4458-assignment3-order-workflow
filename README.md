@@ -4,7 +4,7 @@ SE 4458 – Software Architecture & Design of Modern Large Scale Systems, Assign
 
 **Team:** _Yasmin Malgir (22070006041)_
 
-**Demo video:** _add the YouTube / Google Drive link_
+**Demo video:** https://drive.google.com/file/d/19PJfk5vp5jyJ-H3PzwTK2W9_2iHH54gX/view?usp=sharing
 
 > Azure is used instead of AWS, as allowed by the course announcement of 13 December 2026. The announcement asks for a cost analysis (section 7).
 
@@ -122,7 +122,7 @@ Sample data: [`seed/seed-data.json`](seed/seed-data.json), loaded by `scripts/se
 Requirements: an Azure subscription (Azure for Students). Use Azure Cloud Shell (Bash), which has the Azure CLI, Node.js, zip and git.
 
 ```bash
-git clone <this repository> && cd <folder>
+git clone https://github.com/YasminMlgr/se4458-assignment3-order-workflow && cd se4458-assignment3-order-workflow
 bash scripts/deploy.sh                       # creates resource group rg-order
 (cd src && npm install --omit=dev)
 node scripts/seed.mjs                        # sample data
@@ -152,7 +152,7 @@ List prices and free grants change by region; check the Azure pricing pages. Dem
 | Log Analytics / App Insights | 5 GB per month | far below; daily cap 0.1 GB | $0 |
 | Metric alert | — | 1 rule | about $0.10 per month |
 
-Expected total: **well under $1**, paid from the student credit. Actual cost from Azure Cost Management after the demo: _fill in_ (screenshot).
+Expected total: **well under $1**, paid from the student credit. Actual cost from Azure Cost Management after the demo: less than $0.01 as of 27 December 2026 (Cost analysis of the resource group `rg-order`).
 
 **At 100,000 orders per month:** about 2 million actions × $0.000025 ≈ $50 for Logic Apps, the largest part; functions about 2 million executions ≈ $1 plus execution time; Cosmos DB would need more than 400 RU/s. Cheaper designs: Logic Apps Standard or Durable Functions for high volume.
 
